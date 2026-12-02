@@ -24,12 +24,12 @@ The app reads live usage first, then local files as support or legacy fallback:
 
 - `https://chatgpt.com/backend-api/wham/usage`: live usage endpoint, called with the local ChatGPT access token from `~/.codex/auth.json`. The app selects the 604800-second weekly window and the 18000-second five-hour window under `rate_limit` by duration, regardless of primary/secondary ordering. Pro may expose only the weekly window; Plus exposes both. The endpoint returns a full response, but additional limits (e.g. Spark) are not decoded.
 - `~/.codex/auth.json`: local ChatGPT auth token used for the live usage call.
-- `~/.codex/.codex-global-state.json`: current pet bounds. Current Codex stores the live overlay `x`/`y` at `electron-avatar-overlay-bounds` and may keep mascot geometry under `byDisplayId` or `byResolution`; older builds stored `electron-avatar-overlay-bounds.mascot` directly.
+- `~/.codex/.codex-global-state.sqlite`: current pet bounds, in the `settings` table under scope `global`. Older builds wrote `~/.codex/.codex-global-state.json`, which current builds leave stale; it is read only when the SQLite store is absent. Current Codex stores the live overlay `x`/`y` at `electron-avatar-overlay-bounds` and may keep mascot geometry under `byDisplayId` or `byResolution`; older builds stored `electron-avatar-overlay-bounds.mascot` directly.
 - `~/.codex/config.toml`: current `avatar-overlay-mascot-width-px` value. Cached geometry is scaled to this width, and current global-state entries without `width`/`mascot` are treated as mascot-origin records.
 - `electron-avatar-overlay-open` in the same state file: whether the Codex pet is currently open.
 - `~/.codex/logs_2.sqlite`: legacy fallback source using the newest `codex.rate_limits` event when the live usage call fails and that older event is present.
 
-The app watches `~/.codex/.codex-global-state.json` with a macOS file event source, so pet open/close and position writes trigger an immediate frame update. A slow frame timer remains as a fallback in case the file is replaced or an event is missed.
+The app watches `~/.codex/.codex-global-state.sqlite` (or the legacy JSON) with a macOS file event source, so pet open/close and position writes trigger an immediate frame update. A slow frame timer remains as a fallback in case the file is replaced or an event is missed.
 
 No OpenAI API key is required. The menu summary says `Live` when the direct usage read succeeds and `Cached` when it is showing the legacy local event-log fallback.
 

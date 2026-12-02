@@ -63,13 +63,13 @@ launchctl print "gui/$(id -u)/com.codex-pet.limit-rings" >/dev/null
 The rings read:
 
 - `~/.codex/auth.json` for a local ChatGPT access token, then `https://chatgpt.com/backend-api/wham/usage` for live usage data.
-- `~/.codex/.codex-global-state.json` for `electron-avatar-overlay-open` and `electron-avatar-overlay-bounds`. Current Codex may store only live `x`/`y` at the top level and keep mascot geometry under `byDisplayId` or `byResolution`.
+- `~/.codex/.codex-global-state.sqlite` (`settings` table, scope `global`) for `electron-avatar-overlay-open` and `electron-avatar-overlay-bounds`; older Codex builds used `~/.codex/.codex-global-state.json`, which is only a fallback now because current builds leave it stale. Current Codex may store only live `x`/`y` at the top level and keep mascot geometry under `byDisplayId` or `byResolution`.
 - `~/.codex/config.toml` for `avatar-overlay-mascot-width-px`, so cached geometry can be scaled to the user's current pet size.
 - `~/.codex/logs_2.sqlite` only as a legacy fallback to the newest `codex.rate_limits` event when live usage fails and that older event exists.
 
 Display an outer blue weekly ring and, when the plan exposes one (e.g. Plus), an inner teal five-hour ring. Identify windows by duration (604800 seconds weekly, 18000 seconds five-hour), regardless of primary/secondary ordering. Do not decode additional limits or store/render Spark buckets. A window at 0% remaining is drawn as a full red-tinted track and labelled `上限到達`. Show each remaining percentage and reset date in JST in the menu and hover readout, with `Live` for direct usage and `Cached` for legacy fallback. Keep hover text scaling independent of ring radius (default text scale: 2×).
 
-Pet wakeups and moves are driven by a filesystem watcher on `~/.codex/.codex-global-state.json`, with a slow fallback timer for missed events. Keep that event-driven path intact when changing frame-following behavior.
+Pet wakeups and moves are driven by a filesystem watcher on `~/.codex/.codex-global-state.sqlite` (or the legacy JSON when the SQLite store is absent), with a slow fallback timer for missed events. Keep that event-driven path intact when changing frame-following behavior.
 
 ## Editing Workflow
 

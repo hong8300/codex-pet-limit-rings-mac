@@ -79,7 +79,7 @@ tools/uninstall-limit-rings.sh
 
 - `~/.codex/auth.json`: ChatGPT usage endpoint を読むためのローカル bearer token
 - `https://chatgpt.com/backend-api/wham/usage`: 週次・5時間枠の live usage（レスポンス全体は受信しますが、週次枠と5時間枠だけを保持します）
-- `~/.codex/.codex-global-state.json`: ペットの表示状態と位置
+- `~/.codex/.codex-global-state.sqlite`: ペットの表示状態と位置（古い Codex では `~/.codex/.codex-global-state.json`）
 - `~/.codex/config.toml`: ペットサイズ `avatar-overlay-mascot-width-px`
 - `~/.codex/logs_2.sqlite`: 古い `codex.rate_limits` イベントがある場合だけ legacy fallback として使用
 

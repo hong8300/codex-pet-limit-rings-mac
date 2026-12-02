@@ -191,7 +191,9 @@ private struct BucketPayload: Decodable {
 
 struct LimitRingsConfig {
     var codexHome: URL
+    /// Legacy JSON store for the pet overlay state; newer Codex builds use `globalStateDatabasePath`.
     var globalStatePath: URL
+    var globalStateDatabasePath: URL?
     var logsPath: URL
     var authPath: URL
     var codexConfigPath: URL
@@ -404,16 +406,18 @@ final class PetFrameReader {
     }
 
     private let globalStatePath: URL
+    private let globalStateDatabasePath: URL?
     private let codexConfigPath: URL
+    private var lastDatabaseRoot: [String: Any]?
 
-    init(globalStatePath: URL, codexConfigPath: URL) {
+    init(globalStatePath: URL, globalStateDatabasePath: URL?, codexConfigPath: URL) {
         self.globalStatePath = globalStatePath
+        self.globalStateDatabasePath = globalStateDatabasePath
         self.codexConfigPath = codexConfigPath
     }
 
     func readPetFramesTopLeft(preferLiveOverlay: Bool = false, liveReference: CGRect? = nil) -> PetFramesTopLeft? {
-        guard let data = try? Data(contentsOf: globalStatePath),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let root = readGlobalState(),
               isAvatarOverlayOpen(root),
               let bounds = root["electron-avatar-overlay-bounds"] as? [String: Any] else {
             return nil
@@ -446,6 +450,66 @@ final class PetFrameReader {
 
     func readPetFrameTopLeft(preferLiveOverlay: Bool = false) -> CGRect? {
         readPetFramesTopLeft(preferLiveOverlay: preferLiveOverlay)?.mascot
+    }
+
+    /// Newer Codex builds keep the overlay state in `.codex-global-state.sqlite` and leave the
+    /// JSON file stale, so the database wins whenever it holds the overlay bounds.
+    func readGlobalState() -> [String: Any]? {
+        if let globalStateDatabasePath,
+           FileManager.default.fileExists(atPath: globalStateDatabasePath.path) {
+            if let root = readGlobalStateDatabase(at: globalStateDatabasePath) {
+                lastDatabaseRoot = root
+                return root
+            }
+            // A busy database must not hide the rings or move them back to the stale JSON position.
+            if let lastDatabaseRoot {
+                return lastDatabaseRoot
+            }
+        }
+
+        guard let data = try? Data(contentsOf: globalStatePath) else {
+            return nil
+        }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
+    private func readGlobalStateDatabase(at path: URL) -> [String: Any]? {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(path.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
+              let db else {
+            sqlite3_close(db)
+            return nil
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 200)
+
+        let sql = """
+        SELECT key, value
+        FROM settings
+        WHERE scope = 'global' AND key IN ('electron-avatar-overlay-bounds', 'electron-avatar-overlay-open')
+        """
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            return nil
+        }
+        defer { sqlite3_finalize(statement) }
+
+        var root: [String: Any] = [:]
+        while true {
+            let step = sqlite3_step(statement)
+            if step == SQLITE_DONE { break }
+            guard step == SQLITE_ROW,
+                  let keyText = sqlite3_column_text(statement, 0),
+                  let valueText = sqlite3_column_text(statement, 1) else {
+                return nil
+            }
+            let data = Data(String(cString: valueText).utf8)
+            if let value = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) {
+                root[String(cString: keyText)] = value
+            }
+        }
+
+        return root["electron-avatar-overlay-bounds"] == nil ? nil : root
     }
 
     private func isAvatarOverlayOpen(_ root: [String: Any]) -> Bool {
@@ -1142,7 +1206,11 @@ final class LimitRingsApp: NSObject {
     init(config: LimitRingsConfig) {
         self.config = config
         self.stateReader = LimitStateReader(logsPath: config.logsPath, authPath: config.authPath)
-        self.frameReader = PetFrameReader(globalStatePath: config.globalStatePath, codexConfigPath: config.codexConfigPath)
+        self.frameReader = PetFrameReader(
+            globalStatePath: config.globalStatePath,
+            globalStateDatabasePath: config.globalStateDatabasePath,
+            codexConfigPath: config.codexConfigPath
+        )
         self.ringView = LimitRingView(frame: CGRect(origin: .zero, size: CGSize(width: config.fallbackSize, height: config.fallbackSize)))
         self.ringView.readoutTextScale = loadReadoutTextScale()
         self.ringsVisible = UserDefaults.standard.object(forKey: ringsVisibleDefaultsKey) as? Bool ?? true
@@ -1217,7 +1285,13 @@ final class LimitRingsApp: NSObject {
         globalStateSource?.cancel()
         globalStateSource = nil
 
-        let descriptor = open(config.globalStatePath.path, O_EVTONLY)
+        // Watch whichever store Codex currently writes; the fallback poll still covers a later migration.
+        var watchedPath = config.globalStatePath.path
+        if let databasePath = config.globalStateDatabasePath?.path,
+           FileManager.default.fileExists(atPath: databasePath) {
+            watchedPath = databasePath
+        }
+        let descriptor = open(watchedPath, O_EVTONLY)
         guard descriptor >= 0 else {
             scheduleGlobalStateWatcherRestart(after: 1.0)
             return
@@ -1873,6 +1947,7 @@ func parseConfig() -> LimitRingsConfig? {
     var config = LimitRingsConfig(
         codexHome: codexHome,
         globalStatePath: codexHome.appendingPathComponent(".codex-global-state.json"),
+        globalStateDatabasePath: codexHome.appendingPathComponent(".codex-global-state.sqlite"),
         logsPath: defaultLogsPath(codexHome: codexHome),
         authPath: codexHome.appendingPathComponent("auth.json"),
         codexConfigPath: codexHome.appendingPathComponent("config.toml"),
@@ -1900,6 +1975,7 @@ func parseConfig() -> LimitRingsConfig? {
             let url = URL(fileURLWithPath: value)
             config.codexHome = url
             config.globalStatePath = url.appendingPathComponent(".codex-global-state.json")
+            config.globalStateDatabasePath = url.appendingPathComponent(".codex-global-state.sqlite")
             config.logsPath = defaultLogsPath(codexHome: url)
             config.authPath = url.appendingPathComponent("auth.json")
             config.codexConfigPath = url.appendingPathComponent("config.toml")
@@ -1918,7 +1994,14 @@ func parseConfig() -> LimitRingsConfig? {
         case "--state":
             guard let value = args.first else { return nil }
             args.removeFirst()
-            config.globalStatePath = URL(fileURLWithPath: value)
+            // A .sqlite path is the current store; any other path is a legacy JSON file used as-is.
+            let url = URL(fileURLWithPath: value)
+            if url.pathExtension == "sqlite" {
+                config.globalStateDatabasePath = url
+            } else {
+                config.globalStatePath = url
+                config.globalStateDatabasePath = nil
+            }
         case "--size":
             guard let value = args.first, let size = Double(value) else { return nil }
             args.removeFirst()

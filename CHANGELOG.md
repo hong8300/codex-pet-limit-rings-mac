@@ -24,4 +24,5 @@ Notable changes to `codex-pet-limit-rings` are recorded here.
 
 ### Fixed
 
+- Rings no longer sit at a stale position after Codex moved its pet state from `.codex-global-state.json` to `.codex-global-state.sqlite` (`settings` table, scope `global`). The app now reads and watches the SQLite store and falls back to the JSON file only when the store is absent.
 - Cross-display pet drags bridge brief live-overlay coordinate gaps from the mouse-to-pet offset instead of waiting for persisted pet state to catch up.

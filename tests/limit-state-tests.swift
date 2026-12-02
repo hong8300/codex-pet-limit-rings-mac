@@ -49,4 +49,36 @@ for (name, state) in [("weekly", weekly), ("plus", plus), ("reached", reached)] 
             .write(to: URL(fileURLWithPath: "tmp/test-\(name)-\(Int(scale)).png"))
     }
 }
-print("PASS: weekly + five-hour parsing, limit reached, ignored additional limits, duration matching, missing buckets, JST, radius, render scales 1–3")
+// Pet position: newer Codex builds keep the overlay state in .codex-global-state.sqlite and leave the JSON stale.
+let stateDir = FileManager.default.temporaryDirectory.appendingPathComponent("limit-rings-tests-\(getpid())")
+try! FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: stateDir) }
+let jsonState = stateDir.appendingPathComponent(".codex-global-state.json")
+let sqliteState = stateDir.appendingPathComponent(".codex-global-state.sqlite")
+let petConfig = stateDir.appendingPathComponent("config.toml")
+try! "avatar-overlay-mascot-width-px = 145\n".write(to: petConfig, atomically: true, encoding: .utf8)
+try! JSONSerialization.data(withJSONObject: [
+    "electron-avatar-overlay-open": true,
+    "electron-avatar-overlay-bounds": ["x": 100, "y": 50, "placement": "bottom-end"]
+]).write(to: jsonState)
+func writeOverlayState(x: Int, y: Int, open: String) {
+    var db: OpaquePointer?
+    assert(sqlite3_open(sqliteState.path, &db) == SQLITE_OK)
+    defer { sqlite3_close(db) }
+    let sql = """
+    CREATE TABLE IF NOT EXISTS settings (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (scope, key)) WITHOUT ROWID;
+    INSERT OR REPLACE INTO settings VALUES ('global', 'electron-avatar-overlay-bounds', '{"x":\(x),"y":\(y),"placement":"bottom-end"}');
+    INSERT OR REPLACE INTO settings VALUES ('global', 'electron-avatar-overlay-open', '\(open)');
+    INSERT OR REPLACE INTO settings VALUES ('atom', 'electron-avatar-overlay-bounds', '{"x":1,"y":1}');
+    """
+    assert(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+}
+let jsonOnly = PetFrameReader(globalStatePath: jsonState, globalStateDatabasePath: sqliteState, codexConfigPath: petConfig)
+assert(jsonOnly.readPetFrameTopLeft()?.origin == CGPoint(x: 100, y: 50))
+writeOverlayState(x: 3299, y: 484, open: "true")
+let petReader = PetFrameReader(globalStatePath: jsonState, globalStateDatabasePath: sqliteState, codexConfigPath: petConfig)
+let petFrame = petReader.readPetFrameTopLeft()
+assert(petFrame?.origin == CGPoint(x: 3299, y: 484) && petFrame?.width == 145)
+writeOverlayState(x: 3299, y: 484, open: "false")
+assert(petReader.readPetFrameTopLeft() == nil)
+print("PASS: weekly + five-hour parsing, limit reached, ignored additional limits, duration matching, missing buckets, JST, radius, render scales 1–3, pet position from sqlite / legacy JSON")
